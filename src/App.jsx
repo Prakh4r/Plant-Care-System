@@ -12,9 +12,9 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
 const SOIL_TYPES = {
-  sandy: { label: 'Sandy', decay: 1.35, absorb: 1.25 },
-  clay: { label: 'Clay', decay: 0.7, absorb: 0.8 },
-  loamy: { label: 'Loamy', decay: 1.0, absorb: 1.0 },
+  sandy: { label: 'Sandy', decay: 1.35, absorb: 1.25, fieldCapacity: 14, wiltingPoint: 6 },
+  clay: { label: 'Clay', decay: 0.7, absorb: 0.8, fieldCapacity: 40, wiltingPoint: 25 },
+  loamy: { label: 'Loamy', decay: 1.0, absorb: 1.0, fieldCapacity: 27, wiltingPoint: 13 },
 };
 
 const PLANT_TYPES = {
@@ -22,9 +22,6 @@ const PLANT_TYPES = {
     label: 'Cactus',
     waterNeed: 'Very Low',
     appearance: 'Spiny succulent silhouette',
-    idealMin: 18,
-    idealMax: 40,
-    recommendedThreshold: 22,
     evapFactor: 0.65,
     absorbFactor: 0.55,
     hysteresis: 8,
@@ -33,9 +30,6 @@ const PLANT_TYPES = {
     label: 'House Plant',
     waterNeed: 'Medium',
     appearance: 'Broad indoor leaves',
-    idealMin: 35,
-    idealMax: 70,
-    recommendedThreshold: 38,
     evapFactor: 1,
     absorbFactor: 1,
     hysteresis: 12,
@@ -44,9 +38,6 @@ const PLANT_TYPES = {
     label: 'Basil',
     waterNeed: 'High',
     appearance: 'Clustered herb leaves',
-    idealMin: 45,
-    idealMax: 78,
-    recommendedThreshold: 46,
     evapFactor: 1.25,
     absorbFactor: 1.2,
     hysteresis: 10,
@@ -55,9 +46,6 @@ const PLANT_TYPES = {
     label: 'Fern',
     waterNeed: 'High',
     appearance: 'Curved feather-like fronds',
-    idealMin: 50,
-    idealMax: 82,
-    recommendedThreshold: 50,
     evapFactor: 1.18,
     absorbFactor: 1.15,
     hysteresis: 10,
@@ -66,14 +54,39 @@ const PLANT_TYPES = {
     label: 'Rose',
     waterNeed: 'Medium',
     appearance: 'Blooming flower head with petals',
-    idealMin: 40,
-    idealMax: 72,
-    recommendedThreshold: 42,
     evapFactor: 1.08,
     absorbFactor: 1.1,
     hysteresis: 11,
   },
 };
+
+const SOIL_PLANT_MOISTURE_TARGETS = {
+  sandy: {
+    cactus: { idealMin: 16, idealMax: 28, recommendedThreshold: 15 },
+    houseplant: { idealMin: 24, idealMax: 42, recommendedThreshold: 23 },
+    basil: { idealMin: 30, idealMax: 50, recommendedThreshold: 29 },
+    fern: { idealMin: 34, idealMax: 54, recommendedThreshold: 33 },
+    rose: { idealMin: 28, idealMax: 46, recommendedThreshold: 27 },
+  },
+  loamy: {
+    cactus: { idealMin: 20, idealMax: 32, recommendedThreshold: 19 },
+    houseplant: { idealMin: 32, idealMax: 55, recommendedThreshold: 31 },
+    basil: { idealMin: 40, idealMax: 65, recommendedThreshold: 39 },
+    fern: { idealMin: 45, idealMax: 70, recommendedThreshold: 44 },
+    rose: { idealMin: 36, idealMax: 60, recommendedThreshold: 35 },
+  },
+  clay: {
+    cactus: { idealMin: 24, idealMax: 36, recommendedThreshold: 23 },
+    houseplant: { idealMin: 38, idealMax: 63, recommendedThreshold: 37 },
+    basil: { idealMin: 46, idealMax: 72, recommendedThreshold: 45 },
+    fern: { idealMin: 52, idealMax: 76, recommendedThreshold: 51 },
+    rose: { idealMin: 43, idealMax: 68, recommendedThreshold: 42 },
+  },
+};
+
+const MOISTURE_DATASET_SOURCE = 'USDA NRCS texture retention + FAO-56 depletion factor mapping';
+const DEFAULT_SOIL_TYPE = 'loamy';
+const DEFAULT_PLANT_TYPE = 'houseplant';
 
 const statusFromMoisture = (value, plantProfile) => {
   if (value >= plantProfile.idealMin && value <= plantProfile.idealMax) return { label: 'Healthy', tone: 'good' };
@@ -96,9 +109,11 @@ const formatHourLabel = (hourValue) => {
 function App() {
   const [isRunning, setIsRunning] = useState(true);
   const [moisture, setMoisture] = useState(62);
-  const [threshold, setThreshold] = useState(38);
-  const [soilType, setSoilType] = useState('loamy');
-  const [plantType, setPlantType] = useState('houseplant');
+  const [threshold, setThreshold] = useState(
+    () => SOIL_PLANT_MOISTURE_TARGETS[DEFAULT_SOIL_TYPE][DEFAULT_PLANT_TYPE].recommendedThreshold
+  );
+  const [soilType, setSoilType] = useState(DEFAULT_SOIL_TYPE);
+  const [plantType, setPlantType] = useState(DEFAULT_PLANT_TYPE);
   const [temp, setTemp] = useState(28);
   const [humidity, setHumidity] = useState(56);
   const [manualPump, setManualPump] = useState('auto');
@@ -124,7 +139,8 @@ function App() {
   const sceneRef = useRef(null);
 
   const selectedPlant = useMemo(() => PLANT_TYPES[plantType], [plantType]);
-  const plantStatus = useMemo(() => statusFromMoisture(moisture, selectedPlant), [moisture, selectedPlant]);
+  const selectedTargets = useMemo(() => SOIL_PLANT_MOISTURE_TARGETS[soilType][plantType], [soilType, plantType]);
+  const plantStatus = useMemo(() => statusFromMoisture(moisture, selectedTargets), [moisture, selectedTargets]);
 
   const addLog = (text, level = 'info') => {
     logIdRef.current += 1;
@@ -163,14 +179,14 @@ function App() {
   }, [soilType]);
 
   useEffect(() => {
-    const preset = PLANT_TYPES[plantType];
+    const preset = SOIL_PLANT_MOISTURE_TARGETS[soilType][plantType];
     setThreshold(preset.recommendedThreshold);
     addLog(
-      `${preset.label} profile selected. Recommended threshold ${preset.recommendedThreshold}% applied automatically.`,
+      `${PLANT_TYPES[plantType].label} + ${SOIL_TYPES[soilType].label} moisture profile loaded from dataset. Recommended threshold ${preset.recommendedThreshold}% applied.`,
       'info'
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plantType]);
+  }, [plantType, soilType]);
 
   useEffect(() => {
     if (!isRunning) return undefined;
@@ -329,6 +345,7 @@ function App() {
   const build24HourReportData = () => {
     const soil = SOIL_TYPES[soilType];
     const plant = PLANT_TYPES[plantType];
+    const moistureTargets = SOIL_PLANT_MOISTURE_TARGETS[soilType][plantType];
 
     let simMoisture = moisture;
     let simPumpOn = manualPump === 'on' ? true : manualPump === 'off' ? false : isPumpOn;
@@ -406,7 +423,7 @@ function App() {
       }
 
       const roundedMoisture = Math.round(simMoisture);
-      const statusLabel = statusFromMoisture(roundedMoisture, plant).label;
+      const statusLabel = statusFromMoisture(roundedMoisture, moistureTargets).label;
       statusHours[statusLabel] = (statusHours[statusLabel] || 0) + 1;
 
       minMoisture = Math.min(minMoisture, roundedMoisture);
@@ -439,8 +456,10 @@ function App() {
       config: {
         plantLabel: selectedPlant.label,
         soilLabel: SOIL_TYPES[soilType].label,
+        targetBand: `${moistureTargets.idealMin}% to ${moistureTargets.idealMax}%`,
         initialMoisture: Math.round(moisture),
         threshold,
+        dataset: MOISTURE_DATASET_SOURCE,
         manualPump,
         autoCycle,
         startClock: clockLabel,
@@ -630,8 +649,10 @@ function App() {
         [
           { label: 'Plant profile', value: report.config.plantLabel },
           { label: 'Soil type', value: report.config.soilLabel },
+          { label: 'Target band', value: report.config.targetBand },
           { label: 'Initial moisture', value: `${report.config.initialMoisture}%` },
           { label: 'Threshold', value: `${report.config.threshold}%` },
+          { label: 'Dataset', value: report.config.dataset },
           { label: 'Temperature', value: `${report.config.temp} deg C` },
           { label: 'Humidity', value: `${report.config.humidity}%` },
           { label: 'Controller mode', value: report.config.manualPump.toUpperCase() },
@@ -843,7 +864,7 @@ function App() {
             <div>
               <dt>Target band</dt>
               <dd>
-                {selectedPlant.idealMin}% to {selectedPlant.idealMax}%
+                {selectedTargets.idealMin}% to {selectedTargets.idealMax}%
               </dd>
             </div>
             <div>
@@ -857,29 +878,84 @@ function App() {
       <main className="layout-grid">
         <section className="panel simulation-stage">
           <h2>Bench View</h2>
-          <p className="panel-note">Moisture drops naturally, then climbs when the relay starts the pump.</p>
+          <p className="panel-note">
+            Full irrigation hardware is shown live: sensor probe reads soil, Arduino decides, relay switches, pump drives
+            water into emitters, and moisture response is visible in the pot.
+          </p>
           <div ref={sceneRef} className={`scene ${isNight ? 'night' : 'day'}`}>
+            <div className="scene-atmosphere" aria-hidden="true" />
             <div className="sun-or-moon" />
-            <div className="pipe-network">
-              <div className={`main-pipe ${isPumpOn ? 'flowing' : ''}`} />
-              <div className={`drop-line ${isPumpOn ? 'flowing' : ''}`} />
-              <div className="pump-box">
-                <span>Water Pump</span>
-                <strong className={isPumpOn ? 'good' : 'danger'}>{isPumpOn ? 'ACTIVE' : 'IDLE'}</strong>
-              </div>
-            </div>
+            <div className="scene-depth">
+              <div className="scene-floor" aria-hidden="true" />
+              <div className="hardware-rack">
+                <div className="rack-card arduino-board">
+                  <p>Arduino Uno</p>
+                  <strong>{manualPump === 'auto' ? 'AUTO LOGIC' : `MANUAL ${manualPump.toUpperCase()}`}</strong>
+                  <span>Threshold {effectiveThreshold}%</span>
+                  <div className="pin-row" aria-hidden="true">
+                    <span className="pin data" />
+                    <span className="pin relay" />
+                    <span className="pin power" />
+                  </div>
+                </div>
 
-            <div className="pot-area">
-              <div className={`plant plant-${plantType} ${plantStatus.tone}`} style={{ transform: `rotate(${-plantTilt}deg)` }}>
-                {renderPlantVisual()}
+                <div className="rack-card relay-module">
+                  <p>Relay Module</p>
+                  <strong className={isPumpOn ? 'good' : 'danger'}>{isPumpOn ? 'COIL ENERGIZED' : 'COIL OPEN'}</strong>
+                  <span>Pump channel CH1</span>
+                </div>
+
+                <div className="rack-card sensor-hub">
+                  <p>Moisture Sensor</p>
+                  <strong>{Math.round(moisture)}% VWC</strong>
+                  <span>{plantStatus.label} zone</span>
+                </div>
               </div>
-              <div className="pot">
+
+              <div className="signal-network" aria-hidden="true">
+                <span className={`wire wire-sensor ${isPumpOn ? 'active' : ''}`} />
+                <span className={`wire wire-relay ${isPumpOn ? 'active' : ''}`} />
+                <span className={`wire wire-power ${isPumpOn ? 'active' : ''}`} />
+              </div>
+
+              <div className="pipe-network">
+                <div className={`main-pipe ${isPumpOn ? 'flowing' : ''}`}>
+                  <span className="pipe-label">Main Line</span>
+                </div>
+                <div className={`drop-line ${isPumpOn ? 'flowing' : ''}`}>
+                  <span className="pipe-label vertical">Drip Feed</span>
+                </div>
+                <div className={`soil-emitter ${isPumpOn ? 'flowing' : ''}`} />
+                <div className={`drip-column ${isPumpOn ? 'active' : ''}`} />
+                <div className="pump-box">
+                  <span>Water Pump</span>
+                  <strong className={isPumpOn ? 'good' : 'danger'}>{isPumpOn ? 'ACTIVE' : 'IDLE'}</strong>
+                  <span>{isPumpOn ? 'Flowing 1.0 L/min' : 'Standby'}</span>
+                </div>
+              </div>
+
+              <div className="pot-area">
+                <div className="sensor-probe" aria-hidden="true">
+                  <span className="probe-head" />
+                  <span className="probe-rod" />
+                  <span className="probe-tip probe-tip-a" />
+                  <span className="probe-tip probe-tip-b" />
+                </div>
                 <div
-                  className="soil"
-                  style={{
-                    background: `hsl(28deg 40% ${soilDarkness}%)`,
-                  }}
-                />
+                  className={`plant plant-${plantType} ${plantStatus.tone}`}
+                  style={{ transform: `rotate(${-plantTilt}deg)` }}
+                >
+                  {renderPlantVisual()}
+                </div>
+                <div className={`soil-inlet ${isPumpOn ? 'active' : ''}`} aria-hidden="true" />
+                <div className="pot">
+                  <div
+                    className="soil"
+                    style={{
+                      background: `hsl(28deg 40% ${soilDarkness}%)`,
+                    }}
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -899,8 +975,8 @@ function App() {
               ))}
             </select>
             <small className="hint">
-              Ideal moisture {selectedPlant.idealMin}% - {selectedPlant.idealMax}% | Recommended threshold{' '}
-              {selectedPlant.recommendedThreshold}% | Visual: {selectedPlant.appearance}
+              Ideal moisture {selectedTargets.idealMin}% - {selectedTargets.idealMax}% | Recommended threshold{' '}
+              {selectedTargets.recommendedThreshold}% | Dataset: USDA + FAO mapping | Visual: {selectedPlant.appearance}
             </small>
           </label>
 
@@ -908,8 +984,8 @@ function App() {
             Moisture Threshold: <strong>{threshold}%</strong>
             <input
               type="range"
-              min="15"
-              max="75"
+              min="10"
+              max="85"
               value={threshold}
               onChange={(e) => setThreshold(Number(e.target.value))}
             />
